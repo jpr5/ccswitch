@@ -606,7 +606,7 @@ PYEOF
 login_foreign_to() {  # $1=credential file  $2=account name
   local owners; owners="$(login_owners "$1")"
   [ -n "$owners" ] || return 1
-  printf '%s\n' "$owners" | grep -qxF -- "$2" && return 1
+  grep -qxF -- "$2" <<<"$owners" && return 1
   printf '%s' "$owners" | head -1
 }
 
@@ -1295,7 +1295,7 @@ cmd_update() {
 
   # Refuse anything that is not plausibly the script - a captive-portal HTML
   # page or a truncated download must never land on top of a working install.
-  if ! head -1 "$tmp" | grep -q '^#!.*bash' ||
+  if ! grep -q '^#!.*bash' <<<"$(head -1 "$tmp")" ||
      ! grep -q "^VERSION=\"$latest\"" "$tmp" ||
      [ "$(wc -c < "$tmp")" -lt 4096 ]; then
     rm -f "$tmp"
