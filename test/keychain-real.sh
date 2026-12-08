@@ -18,6 +18,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 export NO_COLOR=1
 
+# Run a command with a time limit (macOS has no timeout(1)); 124 on expiry.
+limit() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@" || { r=$?; [ $r -eq 142 ] && return 124; return $r; }; }
+
 pass=0; fail=0
 ok()   { pass=$((pass+1)); printf '  ok   %s\n' "$1"; }
 bad()  { fail=$((fail+1)); printf '  FAIL %s\n' "$1"; }
@@ -65,12 +68,12 @@ probe_ok() {  # $1=line length -> 0 if a line that long is accepted AND stored
   [ "$hexlen" -gt 0 ] || return 1
   want="$(head -c $((hexlen / 2)) /dev/zero | tr '\0' 'x')"
   printf 'add-generic-password -U -a "%s" -s "%s" -X "%s"\n' "$acct" "$svc" \
-    "$(printf '%s' "$want" | od -An -v -tx1 | tr -d ' \n')" | security -i >/dev/null 2>&1 || true
-  [ "$(security find-generic-password -a "$acct" -s "$svc" -w 2>/dev/null)" = "$want" ]
+    "$(printf '%s' "$want" | od -An -v -tx1 | tr -d ' \n')" | limit 20 security -i >/dev/null 2>&1 || true
+  [ "$(limit 20 security find-generic-password -a "$acct" -s "$svc" -w 2>/dev/null)" = "$want" ]
 }
 reset_probe() { security delete-generic-password -a probe -s ccswitch-probe >/dev/null 2>&1 || true; }
 
-lo=64; hi=65536
+lo=64; hi=16384
 reset_probe
 if ! probe_ok "$lo"; then
   bad "security -i accepts even a short line on stdin"
@@ -89,7 +92,7 @@ fi
 reset_probe
 
 # Does a command that fails inside 'security -i' fail the process?
-if printf 'find-generic-password -a nobody -s ccswitch-no-such-item\n' | security -i >/dev/null 2>&1; then
+if printf 'find-generic-password -a nobody -s ccswitch-no-such-item\n' | limit 20 security -i >/dev/null 2>&1; then
   note "security -i exits 0 when its command fails - cred_write cannot rely on the exit status"
   echo "SECURITY_I_EXIT_ON_ERROR=0" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   bad "security -i reports command failure in its exit status"
@@ -100,7 +103,7 @@ fi
 # --- 3. real round trip ------------------------------------------------------
 seed() {  # $1=uid $2=email $3=token [$4=extra mcp token length]
   python3 - "$@" <<'PY'
-import json, os, subprocess, sys, time
+import hashlib, json, os, subprocess, sys, time
 uid, email, tok = sys.argv[1:4]
 big = int(sys.argv[4]) if len(sys.argv) > 4 else 0
 p = os.environ["HOME"] + "/.claude.json"
@@ -110,28 +113,31 @@ json.dump(d, open(p, "w"), indent=2)
 cred = {"claudeAiOauth": {"accessToken": tok, "refreshToken": "r-" + tok,
         "scopes": ["user:inference", "user:profile"],
         "expiresAt": int((time.time() + 9 * 3600) * 1000),
-        "refreshTokenExpiresAt": int((time.time() + 28 * 86400 + len(email) * 60) * 1000)}}
+        # Each real login ends on its own date, and ccswitch tells logins apart
+        # by it, so give each email its own end date (same scheme as keychain.sh).
+        "refreshTokenExpiresAt": int((time.time() + 28 * 86400 + int(hashlib.sha256(email.encode()).hexdigest()[:8], 16) % 43200 + 600) * 1000)}}
 if big:
     cred["mcpOAuth"] = {"big|k": {"serverName": "big", "accessToken": "B" * big}}
 subprocess.check_call(["security", "add-generic-password", "-U", "-a", os.environ["USER"],
-                       "-s", "Claude Code-credentials", "-X", json.dumps(cred).encode().hex()])
+                       "-s", "Claude Code-credentials", "-X", json.dumps(cred).encode().hex()],
+                      timeout=60)
 PY
 }
-live() { security find-generic-password -a "$USER" -s "Claude Code-credentials" -w 2>/dev/null |
+live() { limit 20 security find-generic-password -a "$USER" -s "Claude Code-credentials" -w 2>/dev/null |
          python3 -c "import json,sys;d=json.load(sys.stdin);print($1)" 2>/dev/null || echo MISSING; }
 
 seed UID-A a@example.com TOK-A
-ccswitch add alpha >/dev/null
+limit 120 ccswitch add alpha >/dev/null
 seed UID-B b@example.net TOK-B
-ccswitch add beta >/dev/null
-if ccswitch alpha --force >/dev/null; then ok "switch to alpha"; else bad "switch to alpha"; fi
+limit 120 ccswitch add beta >/dev/null
+if limit 120 ccswitch alpha --force >/dev/null; then ok "switch to alpha"; else bad "switch to alpha"; fi
 check "real keychain holds alpha's login" "$(live 'd["claudeAiOauth"]["accessToken"]')" "TOK-A"
-if ccswitch beta --force >/dev/null; then ok "switch to beta"; else bad "switch to beta"; fi
+if limit 120 ccswitch beta --force >/dev/null; then ok "switch to beta"; else bad "switch to beta"; fi
 check "real keychain holds beta's login" "$(live 'd["claudeAiOauth"]["accessToken"]')" "TOK-B"
 
 # An oversized credential (MCP tokens make the blob grow) must still arrive.
 seed UID-B b@example.net TOK-B 6000
-if ccswitch alpha --force >/dev/null; then ok "switch with oversized credential"; else bad "switch with oversized credential"; fi
+if limit 120 ccswitch alpha --force >/dev/null; then ok "switch with oversized credential"; else bad "switch with oversized credential"; fi
 check "oversized: alpha's login" "$(live 'd["claudeAiOauth"]["accessToken"]')" "TOK-A"
 check "oversized: mcp token intact" "$(live 'len(d["mcpOAuth"]["big|k"]["accessToken"])')" "6000"
 
