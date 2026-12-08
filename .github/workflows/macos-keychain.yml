@@ -1,0 +1,33 @@
+name: macos-keychain
+
+# Runs the keychain backend against the real security(1) on macOS, in a
+# throwaway keychain created by test/keychain-real.sh (the runner's login
+# keychain is never touched). It answers what the Linux fixture cannot:
+# the real 'security -i' line limit behind KC_STDIN_MAX, and whether a real
+# add -> switch round trip works. A CI runner's keychain is not a desktop
+# login keychain, so this complements, not replaces, a test on a real Mac.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-keychain:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: fixture keychain test (same suite as Linux)
+        run: bash test/keychain.sh
+
+      - name: real keychain test
+        run: bash test/keychain-real.sh

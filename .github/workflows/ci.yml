@@ -28,6 +28,7 @@ jobs:
           bash -n install.sh
           bash -n test/smoke.sh
           bash -n test/keychain.sh
+          bash -n test/keychain-real.sh
           bash -n test/fixtures/security
           bash -n scripts/changelog-extract.sh
 
