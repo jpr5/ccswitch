@@ -6,7 +6,7 @@
 # session history, settings and CLAUDE.md all live in one ~/.claude.
 # Only the credential (and the identity it belongs to) is swapped.
 #
-# https://github.com/2hmad/ccswitch
+# https://github.com/jpr5/ccswitch (fork of https://github.com/2hmad/ccswitch)
 # MIT licensed.
 
 set -euo pipefail
@@ -1134,8 +1134,8 @@ cmd_restore() {
 }
 
 # --- self-update ------------------------------------------------------------
-REPO_SLUG="${CCSWITCH_REPO:-2hmad/ccswitch}"
-NPM_PKG="@2hmad/ccswitch"
+REPO_SLUG="${CCSWITCH_REPO:-jpr5/ccswitch}"
+NPM_PKG="@jpr5/ccswitch"
 NPM_REGISTRY="${CCSWITCH_NPM_REGISTRY:-https://registry.npmjs.org}"
 UPDATE_CACHE="$VAULT/.latest-version"
 
