@@ -513,6 +513,25 @@ check "use --force warns about open sessions" "$(grep -c 'open as ya' <<<"$force
 
 export HOME="$SAVED_HOME" CCSWITCH_HOME="$SAVED_VAULT"
 
+# .claude.json is replaced by rename, never rewritten in place: its mode
+# survives, a symlinked config stays a symlink, and no temp file is left behind.
+export HOME="$TMP/atomic-home" CCSWITCH_HOME="$TMP/atomic-vault"
+mkdir -p "$HOME/dotfiles"
+seed_login UID-P p@example.com TOK-P 9
+mv "$HOME/.claude.json" "$HOME/dotfiles/claude.json"
+chmod 640 "$HOME/dotfiles/claude.json"
+ln -s "$HOME/dotfiles/claude.json" "$HOME/.claude.json"
+ccswitch add pa >/dev/null
+seed_login UID-Q q@example.com TOK-Q 9
+ccswitch add qa >/dev/null
+ccswitch pa >/dev/null
+check "atomic: identity applied"       "$(python3 -c "import json,os;print(json.load(open(os.environ[\"HOME\"]+\"/.claude.json\"))[\"userID\"])")" "UID-P"
+check "atomic: symlink kept"           "$([ -L "$HOME/.claude.json" ] && echo yes || echo no)" "yes"
+check "atomic: file mode kept"         "$(python3 -c "import os;print(oct(os.stat(os.environ[\"HOME\"]+\"/dotfiles/claude.json\").st_mode & 0o777))")" "0o640"
+check "atomic: no temp file left over" "$(find "$HOME" -name "*.ccswitch.*.tmp" | wc -l | tr -d " ")" "0"
+
+export HOME="$SAVED_HOME" CCSWITCH_HOME="$SAVED_VAULT"
+
 ccswitch doctor >/dev/null 2>&1 || true
 ok "doctor runs"
 ccswitch completion zsh  >/dev/null && ok "zsh completion"
