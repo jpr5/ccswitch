@@ -41,6 +41,10 @@ else
   BACKEND="file"
 fi
 
+# Longest command line handed to 'security -i' on stdin. Its line buffer is
+# 4096 bytes; stay clear of it.
+KC_STDIN_MAX="${CCSWITCH_KC_STDIN_MAX:-4000}"
+
 kc_service() {
   local extra=""
   if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
@@ -89,8 +93,20 @@ cred_write() {  # $1=source file
     # without a trailing newline. -X is only the write transport encoding.
     local hex; hex="$(python3 -c 'import json,sys;sys.stdout.write(json.dumps(json.load(open(sys.argv[1])),ensure_ascii=True,allow_nan=False,separators=(",",":")).encode("ascii").hex())' "$1")" \
       || die "invalid credential JSON - refusing to overwrite the login keychain"
-    security add-generic-password -U -a "$(kc_account)" -s "$(kc_service)" -X "$hex" \
-      || die "could not write to the login keychain (is it unlocked?)"
+    # Arguments are visible to every local process (ps) for as long as the
+    # command runs, so hand the secret to security(1) on stdin when it fits.
+    # security -i reads one command per line into a fixed buffer; a longer
+    # line has to go through argv, as it always did before.
+    local acct svc line
+    acct="$(kc_account)"; svc="$(kc_service)"
+    line="add-generic-password -U -a \"$acct\" -s \"$svc\" -X \"$hex\""
+    if [ "${#line}" -le "$KC_STDIN_MAX" ]; then
+      printf '%s\n' "$line" | security -i >/dev/null \
+        || die "could not write to the login keychain (is it unlocked?)"
+    else
+      security add-generic-password -U -a "$acct" -s "$svc" -X "$hex" \
+        || die "could not write to the login keychain (is it unlocked?)"
+    fi
   else
     mkdir -p "$CC_DIR"
     cp "$1" "$CRED"
