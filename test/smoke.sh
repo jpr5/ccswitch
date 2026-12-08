@@ -511,6 +511,20 @@ force_out="$(PATH="$TMP/fakebin:$PATH" ccswitch use xa --force 2>&1)"
 kill "$open_pid" 2>/dev/null || true; wait "$open_pid" 2>/dev/null || true
 check "use --force warns about open sessions" "$(grep -c 'open as ya' <<<"$force_out" || true)" "1"
 
+# login clears the live credential. On a fresh install nothing is stored yet,
+# so the login already on the machine must not be thrown away unasked.
+export HOME="$TMP/fresh-home" CCSWITCH_HOME="$TMP/fresh-vault"
+mkdir -p "$HOME"
+seed_login UID-F fresh@example.com TOK-FRESH 9
+must_fail "login refuses to discard an unstored login" ccswitch login work
+check "login guard: live credential kept" \
+  "$(python3 -c "import json,os;print(json.load(open(os.environ[\"HOME\"]+\"/.claude/.credentials.json\"))[\"claudeAiOauth\"][\"accessToken\"])")" "TOK-FRESH"
+check "login guard: says how to keep it" \
+  "$(ccswitch login work 2>&1 | grep -c "ccswitch add" || true)" "1"
+ccswitch add first >/dev/null
+check "login guard: a stored login does not trip it" \
+  "$(ccswitch login work 2>&1 | grep -c "has not stored" || true)" "0"
+
 export HOME="$SAVED_HOME" CCSWITCH_HOME="$SAVED_VAULT"
 
 ccswitch doctor >/dev/null 2>&1 || true
