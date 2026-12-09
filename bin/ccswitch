@@ -779,8 +779,18 @@ cmd_current() {
 }
 
 cmd_login() {
-  local n="${1:-}"; [ -n "$n" ] || die "usage: ccswitch login <name>"
+  local n="${1:-}" force="${2:-}"
+  [ -n "$n" ] || die "usage: ccswitch login <name> [--force]"
   validate_name "$n"
+
+  # login clears the live credential so Claude Code prompts for a new sign-in.
+  # save_active only saves a login ccswitch already tracks, so one it has never
+  # stored - every existing login on a fresh install - would simply be deleted.
+  if [ "$force" != "--force" ] && cred_exists && cred_live_ok &&
+     [ -z "$(account_for_live_identity || true)" ]; then
+    die "you are signed in as an account ccswitch has not stored, and login would sign it out.
+       Run 'ccswitch add <name>' to keep it first, or pass --force to discard it."
+  fi
   command -v claude >/dev/null 2>&1 || die "the 'claude' command was not found on PATH"
 
   claude_running && die "a claude process is running - exit it first"
@@ -1404,7 +1414,8 @@ ${B}ccswitch${RST} $VERSION - switch between Claude Code accounts
 ${B}USAGE${RST}
   ccswitch <name>                switch to an account (shorthand for 'use')
   ccswitch use <name> [--force]  switch to an account
-  ccswitch login <name>          sign a new account in and store it
+  ccswitch login <name> [--force]
+                                 sign a new account in and store it
   ccswitch add <name>            store the currently signed-in account
   ccswitch list                  list accounts, emails and token status
   ccswitch current               print the active account name
@@ -1456,7 +1467,7 @@ esac
 case "$cmd" in
   use)                cmd_use "${1:-}" "${2:-}" ;;
   add)                cmd_add "${1:-}" ;;
-  login)              cmd_login "${1:-}" ;;
+  login)              cmd_login "${1:-}" "${2:-}" ;;
   list|ls)            cmd_list ;;
   current)            cmd_current ;;
   save)               cmd_save "${1:-}" ;;
