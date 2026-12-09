@@ -9,7 +9,7 @@ name: macos-keychain
 
 on:
   push:
-    branches: [main]
+    branches: [main, try]
   pull_request:
   workflow_dispatch:
 
@@ -32,3 +32,6 @@ jobs:
 
       - name: real keychain test
         run: bash test/keychain-real.sh
+
+      - name: brief's Mac test procedure, stand-in accounts
+        run: bash test/mac-walkthrough.sh
