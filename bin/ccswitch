@@ -6,7 +6,7 @@
 # session history, settings and CLAUDE.md all live in one ~/.claude.
 # Only the credential (and the identity it belongs to) is swapped.
 #
-# https://github.com/2hmad/ccswitch
+# https://github.com/jpr5/ccswitch (fork of https://github.com/2hmad/ccswitch)
 # MIT licensed.
 
 set -euo pipefail
@@ -590,7 +590,7 @@ PYEOF
 login_foreign_to() {  # $1=credential file  $2=account name
   local owners; owners="$(login_owners "$1")"
   [ -n "$owners" ] || return 1
-  printf '%s\n' "$owners" | grep -qxF -- "$2" && return 1
+  grep -qxF -- "$2" <<<"$owners" && return 1
   printf '%s' "$owners" | head -1
 }
 
@@ -1134,8 +1134,8 @@ cmd_restore() {
 }
 
 # --- self-update ------------------------------------------------------------
-REPO_SLUG="${CCSWITCH_REPO:-2hmad/ccswitch}"
-NPM_PKG="@2hmad/ccswitch"
+REPO_SLUG="${CCSWITCH_REPO:-jpr5/ccswitch}"
+NPM_PKG="@jpr5/ccswitch"
 NPM_REGISTRY="${CCSWITCH_NPM_REGISTRY:-https://registry.npmjs.org}"
 UPDATE_CACHE="$VAULT/.latest-version"
 
@@ -1279,7 +1279,7 @@ cmd_update() {
 
   # Refuse anything that is not plausibly the script - a captive-portal HTML
   # page or a truncated download must never land on top of a working install.
-  if ! head -1 "$tmp" | grep -q '^#!.*bash' ||
+  if ! grep -q '^#!.*bash' <<<"$(head -1 "$tmp")" ||
      ! grep -q "^VERSION=\"$latest\"" "$tmp" ||
      [ "$(wc -c < "$tmp")" -lt 4096 ]; then
     rm -f "$tmp"
