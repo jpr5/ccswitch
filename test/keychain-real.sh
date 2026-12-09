@@ -36,27 +36,50 @@ if [ -n "${KC_FIXTURE:-}" ]; then
 else
   [ "$(uname)" = "Darwin" ] || { echo "macOS only (set KC_FIXTURE=1 to dry-run)"; exit 1; }
   KC="$TMP/ccswitch-test.keychain-db"
+  REAL_HOME="$HOME"
+  # security(1) reads the keychain search list and default from the
+  # preferences under $HOME, and the test runs ccswitch with a throwaway
+  # HOME. So point BOTH homes at the throwaway keychain; with only the real
+  # one set, every write from the throwaway HOME hangs waiting to create a
+  # login keychain (seen on macos-15).
+  kc_setup() {
+    security list-keychains -d user -s "$KC"
+    security default-keychain -d user -s "$KC"
+  }
   OLD_LIST="$(security list-keychains -d user | tr -d '"' | xargs)"
   OLD_DEFAULT="$(security default-keychain -d user | tr -d '"' | xargs)"
   restore() {
     # shellcheck disable=SC2086
-    security list-keychains -d user -s $OLD_LIST >/dev/null 2>&1 || true
-    security default-keychain -d user -s "$OLD_DEFAULT" >/dev/null 2>&1 || true
-    security delete-keychain "$KC" >/dev/null 2>&1 || true
+    HOME="$REAL_HOME" security list-keychains -d user -s $OLD_LIST >/dev/null 2>&1 || true
+    HOME="$REAL_HOME" security default-keychain -d user -s "$OLD_DEFAULT" >/dev/null 2>&1 || true
+    HOME="$REAL_HOME" security delete-keychain "$KC" >/dev/null 2>&1 || true
     rm -rf "$TMP"
   }
   trap restore EXIT
   security create-keychain -p ccswitch-test "$KC"
   security set-keychain-settings "$KC"            # no auto-lock
   security unlock-keychain -p ccswitch-test "$KC"
-  security list-keychains -d user -s "$KC"
-  security default-keychain -d user -s "$KC"
+  kc_setup
 fi
 
 export HOME="$TMP/home" CCSWITCH_HOME="$TMP/vault" USER="ccswitch-ci"
 mkdir -p "$HOME/.claude"
 unset XDG_CONFIG_HOME CCSWITCH_BACKEND CLAUDE_CONFIG_DIR CLAUDE_SECURESTORAGE_CONFIG_DIR
 export PATH="$ROOT/bin:$PATH"
+
+if [ -z "${KC_FIXTURE:-}" ]; then
+  mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains"
+  kc_setup
+  echo "  keychain: $(security default-keychain -d user | xargs)"
+  # Fail fast, with context, if a plain write cannot reach the test keychain.
+  if ! limit 20 security add-generic-password -U -a ccswitch-ci -s ccswitch-preflight -w ok "$KC" >/dev/null 2>&1 \
+     || [ "$(limit 20 security find-generic-password -a ccswitch-ci -s ccswitch-preflight -w 2>/dev/null)" != ok ]; then
+    echo "  preflight: cannot write/read the test keychain without a prompt"
+    security list-keychains -d user || true
+    exit 1
+  fi
+  security delete-generic-password -a ccswitch-ci -s ccswitch-preflight >/dev/null 2>&1 || true
+fi
 
 echo "ccswitch real-keychain test ($(command -v security))"
 
