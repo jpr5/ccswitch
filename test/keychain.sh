@@ -122,6 +122,33 @@ check "keychain: Unicode and escaped newlines survive" \
   "$(kc_get "Claude Code-credentials" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mcpOAuth"]["figma|k"]["note"] == "设计\nreview")')" "True"
 ccswitch alpha --force >/dev/null
 
+# The credential goes to security(1) on stdin, out of sight of ps, whenever it
+# fits on one line; a larger one still has to use argv and must still arrive.
+last_transport() { tail -1 "$FAKE_KEYCHAIN/.transport" 2>/dev/null || echo NONE; }
+set_big() {  # $1=length of an extra MCP token, 0 to remove it
+  python3 - "$1" <<'PY'
+import json, os, subprocess, sys
+cur = json.loads(subprocess.check_output(["security", "find-generic-password", "-a", os.environ["USER"],
+                                          "-s", "Claude Code-credentials", "-w"]))
+m = cur.setdefault("mcpOAuth", {})
+m.pop("big|k", None)
+if int(sys.argv[1]):
+    m["big|k"] = {"serverName": "big", "accessToken": "B" * int(sys.argv[1])}
+subprocess.check_call(["security", "add-generic-password", "-U", "-a", os.environ["USER"],
+                       "-s", "Claude Code-credentials", "-X", json.dumps(cur).encode().hex()])
+PY
+}
+ccswitch beta --force >/dev/null 2>&1; ccswitch alpha --force >/dev/null 2>&1
+check "keychain: small credential written via stdin" "$(last_transport)" "stdin"
+set_big 5000
+ccswitch beta --force >/dev/null 2>&1
+check "keychain: oversized credential falls back to argv" "$(last_transport)" "argv"
+check "keychain: oversized credential arrives intact" \
+  "$(kc_get "Claude Code-credentials" | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["mcpOAuth"]["big|k"]["accessToken"]))' 2>/dev/null || echo MISSING)" "5000"
+check "keychain: claude token swapped alongside it" "$(tok)" "TOK-B"
+set_big 0
+ccswitch alpha --force >/dev/null 2>&1
+
 # Isolated accounts bypass MCP merging and pass the stored (multi-line) JSON
 # straight to cred_write, so normalization must live in the backend itself.
 ccswitch mcp isolate alpha >/dev/null

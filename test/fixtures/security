@@ -8,6 +8,16 @@ set -uo pipefail
 store="${FAKE_KEYCHAIN:?FAKE_KEYCHAIN must be set}"
 mkdir -p "$store"
 
+# security -i: one command per line on stdin, quoted like a shell line, read
+# into a 4096-byte buffer. A longer line is not a command security(1) accepts.
+if [ "${1:-}" = "-i" ]; then
+  IFS= read -r line || exit 1
+  [ "${#line}" -lt 4096 ] || { echo "fake security: -i line too long" >&2; exit 1; }
+  printf 'stdin\n' >> "$store/.transport"
+  eval "set -- $line"
+  FAKE_SECURITY_VIA_STDIN=1 exec "$0" "$@"
+fi
+
 cmd="${1:-}"; shift || true
 acct=""; svc=""; hex=""; want_pw=0
 while [ $# -gt 0 ]; do
@@ -25,6 +35,7 @@ key="$store/$(printf '%s' "$svc::$acct" | tr -c 'a-zA-Z0-9._-' '_')"
 
 case "$cmd" in
   add-generic-password)
+    [ -n "${FAKE_SECURITY_VIA_STDIN:-}" ] || printf 'argv\n' >> "$store/.transport"
     printf '%s' "$hex" | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' > "$key" || exit 1
     ;;
   find-generic-password)
