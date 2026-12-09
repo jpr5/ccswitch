@@ -162,8 +162,27 @@ i = json.load(open(ip)) if os.path.exists(ip) else {}
 for k in $IDENTITY_KEYS:
     t.pop(k, None)
 t.update(i)
+# Write beside the file and rename over it: a crash or a full disk mid-write
+# must not leave Claude Code with a truncated config. realpath keeps a
+# dotfile-managed symlink a symlink.
+tp = os.path.realpath(tp)
 os.makedirs(os.path.dirname(tp) or ".", exist_ok=True)
-json.dump(t, open(tp, "w"), indent=2)
+tmp = "%s.ccswitch.%d.tmp" % (tp, os.getpid())
+try:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(t, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.path.exists(tp):
+        os.chmod(tmp, os.stat(tp).st_mode & 0o777)
+    os.replace(tmp, tp)
+except BaseException:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 PYEOF
 }
 
@@ -590,7 +609,7 @@ PYEOF
 login_foreign_to() {  # $1=credential file  $2=account name
   local owners; owners="$(login_owners "$1")"
   [ -n "$owners" ] || return 1
-  printf '%s\n' "$owners" | grep -qxF -- "$2" && return 1
+  grep -qxF -- "$2" <<<"$owners" && return 1
   printf '%s' "$owners" | head -1
 }
 
@@ -1279,7 +1298,7 @@ cmd_update() {
 
   # Refuse anything that is not plausibly the script - a captive-portal HTML
   # page or a truncated download must never land on top of a working install.
-  if ! head -1 "$tmp" | grep -q '^#!.*bash' ||
+  if ! grep -q '^#!.*bash' <<<"$(head -1 "$tmp")" ||
      ! grep -q "^VERSION=\"$latest\"" "$tmp" ||
      [ "$(wc -c < "$tmp")" -lt 4096 ]; then
     rm -f "$tmp"
